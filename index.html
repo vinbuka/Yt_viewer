@@ -47,6 +47,8 @@ h1 { font-size: 30px; line-height: 1.1; margin: 0; font-weight: 750; letter-spac
 button { font: inherit; color: inherit; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .link { background: none; border: 0; padding: 10px 0 10px 10px; color: var(--accent); font-weight: 600; cursor: pointer; }
+.actions-top { display: flex; gap: 14px; align-items: center; }
+.link { text-decoration: none; }
 .add { display: flex; gap: 8px; }
 input {
   font: inherit; width: 100%; min-width: 0; padding: 13px 14px;
@@ -98,7 +100,10 @@ label { display: block; margin: 14px 0 6px; font-weight: 600; }
       <h1>yt_viewer</h1>
       <p id="status">Загрузка…</p>
     </div>
-    <button class="link" id="open-settings" type="button">Настройки</button>
+    <div class="actions-top">
+      <a class="link" id="send-files" hidden target="_blank" rel="noopener">Передать файлы</a>
+      <button class="link" id="open-settings" type="button">Настройки</button>
+    </div>
   </header>
 
   <form class="add" id="add-form" autocomplete="off">
@@ -194,8 +199,8 @@ label { display: block; margin: 14px 0 6px; font-weight: 600; }
   }
 
   // ---------- GitHub ----------
-  async function gh(method, body) {
-    const base = 'https://api.github.com/repos/' + settings.repo + '/contents/queue.json';
+  async function gh(method, body, file) {
+    const base = 'https://api.github.com/repos/' + settings.repo + '/contents/' + (file || 'queue.json');
     const url = method === 'GET'
       ? base + '?ref=' + encodeURIComponent(settings.branch) + '&t=' + Date.now()
       : base;
@@ -250,6 +255,33 @@ label { display: block; margin: 14px 0 6px; font-weight: 600; }
   function explain(e) {
     if (e instanceof TypeError) return 'Нет связи с интернетом.';
     return e && e.message ? e.message : 'Что-то пошло не так.';
+  }
+
+  // ---------- адрес приёма файлов на нетбуке ----------
+  const PRIVATE_URL = /^http:\/\/(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+):\d{2,5}\/?$/;
+
+  // Показываем кнопку, только если приём включён недавно и адрес похож на адрес в домашней сети.
+  function receiverUsable(info, nowSeconds) {
+    return Boolean(info && info.active && typeof info.url === 'string' && PRIVATE_URL.test(info.url) &&
+                   nowSeconds - (Number(info.ts) || 0) < 8 * 3600);
+  }
+
+  async function updateReceiver() {
+    const link = $('send-files');
+    try {
+      const res = await gh('GET', null, 'receiver.json');
+      if (!res.ok) { link.hidden = true; return; }
+      const json = await res.json();
+      const info = JSON.parse(fromB64(json.content));
+      if (receiverUsable(info, Date.now() / 1000)) {
+        link.href = info.url;
+        link.hidden = false;
+      } else {
+        link.hidden = true;
+      }
+    } catch (e) {
+      link.hidden = true;
+    }
   }
 
   // ---------- ссылки ----------
@@ -391,6 +423,7 @@ label { display: block; margin: 14px 0 6px; font-weight: 600; }
       state.items = items;
       state.updated = new Date();
       render();
+      updateReceiver();
     } catch (e) {
       $('status').textContent = 'Не удалось загрузить список';
       toast(explain(e));
